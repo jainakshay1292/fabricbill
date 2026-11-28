@@ -92,17 +92,22 @@ export const getNextInvoiceNo = async (shopCode) => {
 
 // Combines getNextInvoiceNo + insertTransaction into ONE server round trip
 // This cuts invoice save time from ~4s to ~1s
-export const saveInvoice = async (shopCode, txnData) => {
+// bookSeq (optional): bill-book number from a scanned bill — used AS the
+// invoice number. Server refuses (409) if that number already exists.
+export const saveInvoice = async (shopCode, txnData, bookSeq = null) => {
   const d = new Date(), y = d.getFullYear(), m = d.getMonth();
   const s = m >= 3 ? y : y - 1;
   const fy = `${s}-${String(s + 1).slice(2)}`;
-  const { invoiceNo } = await call({
-    action: "saveInvoice",
-    shopCode,
-    query:  fy,
-    data:   txnData,
+  const payload = { action: "saveInvoice", shopCode, query: fy, data: txnData };
+  if (bookSeq != null) payload.bookSeq = bookSeq;
+  const r = await fetch("/api/db", {
+    method:  "POST",
+    headers: { "Content-Type": "application/json" },
+    body:    JSON.stringify(_sessionToken ? { ...payload, token: _sessionToken } : payload),
   });
-  return invoiceNo;
+  const out = await r.json();
+  if (!r.ok) throw new Error(out.error || "Request failed");
+  return out.invoiceNo;
 };
 
 // ── Settlements ───────────────────────────────────────────────
@@ -171,4 +176,26 @@ export async function sendWhatsApp(phone, templateName, variables, mediaUrl = ""
     throw new Error(err.error || "WhatsApp send failed");
   }
   return res.json();
+}
+
+// ── Scanned bill drafts ───────────────────────────────────────
+export const getDrafts = (shopCode) =>
+  call({ action: "getAll", shopCode, table: "drafts" });
+
+export const insertDraft = (shopCode, draft) =>
+  call({ action: "insert", shopCode, table: "drafts", data: draft });
+
+export const deleteDraft = (shopCode, id) =>
+  call({ action: "delete", shopCode, table: "drafts", id });
+
+// Sends a bill photo to /api/scanBill (Gemini) and returns extracted fields
+export async function scanBill(shopCode, image, mimeType, productNames) {
+  const res = await fetch("/api/scanBill", {
+    method:  "POST",
+    headers: { "Content-Type": "application/json" },
+    body:    JSON.stringify({ shopCode, token: _sessionToken, image, mimeType, productNames }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Scan failed");
+  return data;
 }
