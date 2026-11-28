@@ -4,6 +4,7 @@
 import { fmt } from "../utils/format";
 import { card, inp, lbl } from "../styles";
 import { useState, useRef, useEffect } from "react";
+import { ScanDrafts } from "../components/ScanDrafts";
 
 export function BillingTab({
   cart, cartWithTax, validCart,
@@ -22,6 +23,7 @@ export function BillingTab({
   saving, handleConfirmPayment,
   customers, products, settings,
   onGoToCustomers,
+  scan,
 }) {
   const f = (n) => fmt(n, settings.currency);
   const [custSearch, setCustSearch] = useState("");
@@ -64,6 +66,9 @@ export function BillingTab({
 
   return (
     <>
+      {/* ── Scan bill photo / drafts ── */}
+      {scan && <ScanDrafts {...scan} settings={settings} />}
+
       {/* ── Customer selector ── */}
       <div style={card}>
         <div style={{ ...lbl, marginBottom: 6 }}>Customer</div>
