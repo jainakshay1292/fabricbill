@@ -28,7 +28,7 @@ const IP_WINDOW_MS      = 60 * 1000;
 // Fix 4: Only these table names may be passed from the client
 const ALLOWED_TABLES = new Set([
   "settings", "transactions", "customers", "products", "settlements",
-  "employees", "attendance", "journal_entries",
+  "employees", "attendance", "journal_entries", "drafts",
 ]);
 
 // Read-only actions that work before a session token exists
@@ -74,7 +74,7 @@ async function issueToken(shopCode, role) {
   return Buffer.from(payload).toString("base64") + "." + sig;
 }
 
-async function verifyToken(token, expectedShopCode) {
+export async function verifyToken(token, expectedShopCode) {
   if (!token) throw new Error("Missing session token");
   const dot = token.lastIndexOf(".");
   if (dot < 0) throw new Error("Malformed token");
@@ -256,7 +256,7 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: "Invalid JSON" });
   }
 
-  const { action, shopCode, table, id, data, query, pin, role, token } = body;
+  const { action, shopCode, table, id, data, query, pin, role, token, bookSeq } = body;
 
   // IP rate limiting only applies to login — not to data mutations
   // This removes ~1s Supabase read from every bill save / settlement
@@ -404,6 +404,41 @@ export default async function handler(req, res) {
     if (action === "saveInvoice") {
       const fy    = query;
       const seqId = `${shopCode}::${fy}`;
+
+      // Scanned bills: the invoice number is ALWAYS the bill-book number.
+      // Refuse duplicates, and move the counter up so manual bills continue after it.
+      if (bookSeq != null) {
+        const n = parseInt(bookSeq, 10);
+        if (!Number.isInteger(n) || n < 1) return res.status(400).json({ error: "Invalid book number" });
+        const invoiceNo = `${fy}/${String(n).padStart(3, "0")}`;
+
+        const dupRes = await fetch(
+          sb(`transactions?id=like.${encodeURIComponent(shopCode + "::")}*&data->>invoiceNo=eq.${encodeURIComponent(invoiceNo)}&select=id`),
+          { headers }
+        );
+        const dups = await dupRes.json();
+        if (!dupRes.ok) throw new Error("Duplicate check failed");
+        if (dups.length > 0) return res.status(409).json({ error: `Invoice no. ${invoiceNo} already exists` });
+
+        const pr   = await fetch(sb(`invoice_seq?id=eq.${encodeURIComponent(seqId)}&select=seq`), { headers });
+        const rows = await pr.json();
+        const cur  = rows && rows.length > 0 ? rows[0].seq : 0;
+        if (n > cur) {
+          await fetch(sb("invoice_seq"), {
+            method:  "POST",
+            headers: { ...headers, "Prefer": "resolution=merge-duplicates,return=minimal" },
+            body:    JSON.stringify({ id: seqId, seq: n }),
+          });
+        }
+
+        const txnWithNo = { ...data, invoiceNo };
+        await fetch(sb("transactions"), {
+          method:  "POST",
+          headers,
+          body:    JSON.stringify({ id: `${shopCode}::${txnWithNo.id}`, data: txnWithNo }),
+        });
+        return res.status(200).json({ success: true, invoiceNo });
+      }
 
       // Get next sequence number atomically
       const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/next_seq`, {
