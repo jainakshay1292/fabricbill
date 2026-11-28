@@ -30,6 +30,30 @@ export function useBilling({ shopCode, role, settings, products, customers, setT
   ]);
   const [saving, setSaving]                   = useState(false);
   const [billDate, setBillDate]               = useState(() => new Date().toISOString().slice(0, 10)); // YYYY-MM-DD
+  const [activeDraft, setActiveDraft]         = useState(null); // scanned draft being reviewed
+
+  // ── Load a scanned draft into the normal billing form ─────
+  const loadDraft = (d) => {
+    setCart(d.items.map((it) => {
+      const hasQR = it.qty != null && it.rate != null && it.qty !== 0;
+      return { uid: genId(), name: it.name, price: String(hasQR ? it.rate : it.amount), qty: hasQR ? it.qty : 1 };
+    }));
+    setDiscount("");
+    const net = Number(d.netCollected) || 0;
+    setAmountCollected(net ? String(net) : "");
+    // PP/PD = UPI; the rest is cash (e.g. "2200 PD" on 2500 → UPI 2200 + Cash 300)
+    const upiAmt = d.upi ? (Number(d.upiAmount) || net) : 0;
+    if (d.upi && net && upiAmt < net) {
+      setPayments([{ mode: "Cash", amount: String(net - upiAmt) }, { mode: "UPI", amount: String(upiAmt) }]);
+    } else {
+      setPayments([{ mode: d.upi ? "UPI" : "Cash", amount: "" }]);
+    }
+    const name = (d.buyerName || "").trim().toLowerCase();
+    const cust = name && customers.find((c) => c.id !== "c1" && c.name.trim().toLowerCase() === name);
+    setSelectedCustomer(cust ? cust.id : "c1");
+    setBillDate(d.date || new Date().toISOString().slice(0, 10));
+    setActiveDraft(d);
+  };
 
   // ── Cart helpers ──────────────────────────────────────────
   const addLine    = () => setCart((p) => [...p, { uid: genId(), name: "", price: "", qty: 1 }]);
@@ -151,10 +175,16 @@ export function useBilling({ shopCode, role, settings, products, customers, setT
         payments:      finalPayments,
         paymentMode:   finalPayments[0]?.mode || "Cash",
         createdBy:     role,
+        ...(activeDraft ? { source: "scan", draftId: activeDraft.id, bookNo: activeDraft.bookNo } : {}),
       };
 
-      // Save invoice — gets invoice number AND inserts in one round trip
-      const invoiceNo = await saveInvoice(shopCode, txn);
+      // Save invoice — gets invoice number AND inserts in one round trip.
+      // Scanned drafts always use the bill-book number as the invoice number.
+      if (activeDraft && !/^\d+$/.test(activeDraft.bookNo || "")) {
+        alert("Enter the bill book number before confirming.");
+        return;
+      }
+      const invoiceNo = await saveInvoice(shopCode, txn, activeDraft ? parseInt(activeDraft.bookNo, 10) : null);
       const txnFinal  = { ...txn, invoiceNo };
 
       // Update local state with the final invoice number
@@ -177,6 +207,7 @@ export function useBilling({ shopCode, role, settings, products, customers, setT
     setPayments([{ mode: defaultMode, amount: "" }]);
     setSelectedCustomer("c1");
     setBillDate(new Date().toISOString().slice(0, 10));
+    setActiveDraft(null);
   };
 
   return {
@@ -231,5 +262,11 @@ export function useBilling({ shopCode, role, settings, products, customers, setT
     // Actions
     saving,
     handleConfirmPayment,
+
+    // Scanned drafts
+    activeDraft,
+    loadDraft,
+    setDraftBookNo: (no) => setActiveDraft((d) => (d ? { ...d, bookNo: no.replace(/\D/g, "") } : d)),
+    cancelDraft: () => resetForm(settings.defaultPaymentMode),
   };
 }
