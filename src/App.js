@@ -8,6 +8,7 @@ import { injectGlobalStyles } from "./styles";
 import { useAppData } from "./hooks/useAppData";
 import { useBilling } from "./hooks/useBilling";
 import { useCredit }  from "./hooks/useCredit";
+import { useDrafts }  from "./hooks/useDrafts";
 
 // Screens (shown before login)
 import { ShopCodeScreen } from "./screens/ShopCodeScreen";
@@ -99,6 +100,9 @@ export default function App() {
   const billing = useBilling({
     shopCode, role, settings, products, customers, setTransactions,
   });
+
+  // ── Scanned bill drafts ───────────────────────
+  const drafts = useDrafts({ shopCode, role, products, transactions });
 
   // ── Credit hook ───────────────────────────────
   const { getCustomerOutstanding, handleSettle } = useCredit({
@@ -293,7 +297,20 @@ export default function App() {
   onGoToCustomers={() => setTab("customers")}
   handleConfirmPayment={async () => {
     const txn = await billing.handleConfirmPayment();
+    if (txn?.draftId) drafts.removeDraft(txn.draftId);
     if (txn) setShowReceipt(txn);
+  }}
+  scan={{
+    drafts:        drafts.drafts,
+    scanning:      drafts.scanning,
+    onScanFiles:   drafts.scanFiles,
+    onOpenDraft:   billing.loadDraft,
+    onDeleteDraft: drafts.removeDraft,
+    activeDraft:   billing.activeDraft,
+    onCancelDraft: billing.cancelDraft,
+    onBookNoChange: billing.setDraftBookNo,
+    nextSeq:       drafts.nextSeq,
+    usedNos:       drafts.usedNos,
   }}
   billDate={billing.billDate}
   setBillDate={billing.setBillDate}
